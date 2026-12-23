@@ -14,7 +14,7 @@ public enum Ludport {
     /// The protocol version this package speaks (hello `v`).
     public static let protocolVersion = 2
     /// This package's version, sent nowhere; for your logs.
-    public static let version = "0.7.0"
+    public static let version = "0.8.0"
 }
 
 extension Ludport {

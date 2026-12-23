@@ -35,6 +35,8 @@ import Testing
         #expect(hex(try Wire.send("go", .null, to: 0)) == "140082676fd0")
         #expect(hex(try Wire.send("b", .bytes(Data([0xFB, 0xFF, 0x01])))) == "138162d703fbff01")
         #expect(hex(try Wire.request(["t": "leave"])) == "10e18174856c65617665")
+        #expect(hex(Wire.watch(x: -1, z: 300, distance: 3)) == "15ffff012c03")
+        #expect(hex(Wire.cells(x: 2, z: -32768, [0, 5, 7, 63, 255, 0])) == "16000280000005073fff00")
     }
 
     @Test func readsTheServersMessages() throws {
@@ -52,6 +54,11 @@ import Testing
         #expect(states.players.map(\.id) == [a, b] && states.players.map(\.value) == [["s": 1], [:]])
         let pong = try #require(try Wire.read(data("06e2817484706f6e67816e05"), ids: &ids))
         #expect(pong.fields == ["t": "pong", "n": 5])
+        let area = try Wire.read(data("08fffe00010102789c"), ids: &ids)
+        #expect(area?.map == .area(x: -2, z: 1, part: 1, parts: 2, data: Data([0x78, 0x9C])))
+        #expect(try Wire.read(data("09640002ffff0005073fff00"), ids: &ids)?.map == .cells(from: b, x: 2, z: -1, bytes: [0, 5, 7, 63, 255, 0]))
+        #expect(try Wire.read(data("090000000000000507"), ids: &ids)?.map == .cells(from: "server", x: 0, z: 0, bytes: [0, 5, 7]))
+        #expect(throws: Wire.Damaged.self) { try Wire.read(data("08fffe0001"), ids: &ids) }
         let welcome = try #require(try Wire.read(data("07e183796f7582416c0183416461e18178056480e0"), ids: &ids))
         #expect(welcome.fields == ["t": "welcome", "you": "Al"])
         #expect(welcome.players.map(\.id) == [a, b])

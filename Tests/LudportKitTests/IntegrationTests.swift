@@ -70,6 +70,49 @@ struct IntegrationTests {
         #expect((0...200).contains(a.ping ?? -1))
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["LUDPORT_TEST_MAP_PUBLIC_KEY"] != nil))
+    func twoPlayersBuildOnOneMap() async throws {
+        let key = ProcessInfo.processInfo.environment["LUDPORT_TEST_MAP_PUBLIC_KEY"]!
+        func join(_ name: String, _ code: String) async throws -> Ludport.Room {
+            let c = Ludport.Client(publicKey: key, baseURL: Self.baseURL!, name: name, test: true, playerStore: Ludport.MemoryPlayerStore())
+            return try await c.join(room: code, handlesAppLifecycle: false)
+        }
+        let code = roomCode()
+        let a = try await join("swift-a", code)
+        let b = try await join("swift-b", code)
+        defer { a.leave(); b.leave() }
+        let mine = try #require(a.map)
+        let theirs = try #require(b.map)
+        mine.watch(x: 0, z: 0)
+        try await waitUntil("25 areas") { mine.areas.count == 25 }
+        func each(_ i: Int) -> (x: Int, y: Int, z: Int, value: UInt8) { (i % 50 - 25, i / 1000, i / 50 % 20 - 10, UInt8(i % 255 + 1)) }
+        for i in 0..<3000 {
+            let c = each(i)
+            #expect(mine.set(x: c.x, y: c.y, z: c.z, to: c.value))
+        }
+        theirs.watch(x: 0, z: 0)
+        try await waitUntil("B to see every cell") {
+            (0..<3000).allSatisfy { let c = each($0); return theirs.get(x: c.x, y: c.y, z: c.z) == c.value }
+        }
+        var seen: [Ludport.MapCell] = []
+        mine.onCell { seen.append($0) }
+        theirs.set(x: -1, y: 63, z: -1, to: 200)
+        try await waitUntil("A to see B's change") { seen == [Ludport.MapCell(x: -1, y: 63, z: -1, value: 200, from: b.myId)] }
+        // A dropout: what B builds meanwhile is there afterwards, and so is what A builds.
+        a.simulateNetworkDrop()
+        try await waitUntil("the drop") { a.connection == .reconnecting }
+        mine.set(x: 5, y: 40, z: 5, to: 9)
+        theirs.set(x: 6, y: 40, z: 5, to: 10)
+        try await waitUntil("the same map again") { mine.get(x: 6, y: 40, z: 5) == 10 && theirs.get(x: 5, y: 40, z: 5) == 9 }
+        mine.watch(x: 2000, z: -2000)
+        try await waitUntil("far away") { mine.has(x: 2000, z: -2000) && !mine.has(x: 0, z: 0) }
+        mine.watch(x: 0, z: 0)
+        try await waitUntil("home again") { mine.get(x: 6, y: 40, z: 5) == 10 }
+        let plain = try await client("swift-c").join(handlesAppLifecycle: false)
+        #expect(plain.map == nil)
+        plain.leave()
+    }
+
     @Test func savedPlayerKeepsItsId() async throws {
         let store = Ludport.MemoryPlayerStore()
         let code = roomCode()

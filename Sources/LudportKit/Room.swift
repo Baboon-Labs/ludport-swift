@@ -139,6 +139,8 @@ extension Ludport {
         /// State shared by the whole room (round, timer, seed…). Change it with `setShared`.
         public private(set) var shared: JSONObject = [:]
         public private(set) var limits: Limits?
+        /// The big world players build together, in games with the setting `map`; nil in others.
+        public private(set) var map: RoomMap?
         /// The region hosting this room.
         public private(set) var region: Region?
         public private(set) var connection: ConnectionState = .connecting
@@ -191,6 +193,7 @@ extension Ludport {
         private var moving = false
         private var outbox: [Data] = []
         private var drainTask: Task<Void, Never>?
+        private var mapTask: Task<Void, Never>?
         private var budget = SendBudget()
 
         private var staged: JSONObject = [:]
@@ -533,6 +536,8 @@ extension Ludport {
             stableTask = nil
             drainTask?.cancel()
             drainTask = nil
+            mapTask?.cancel()
+            mapTask = nil
             outbox = []
             socket?.cancel(code)
             socket = nil
@@ -929,6 +934,27 @@ extension Ludport {
             }
         }
 
+        /// Sends the map's messages soon, so what the game changes at one moment goes out together.
+        private func sendMap(after seconds: Double = 0) {
+            guard mapTask == nil, canSend else { return }
+            mapTask = Task { @MainActor [weak self] in
+                if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+                guard !Task.isCancelled else { return }
+                self?.mapTask = nil
+                self?.sendMapNow()
+            }
+        }
+
+        private func sendMapNow() {
+            while canSend, let next = map?.next(now: clock(), limit: frameLimit) {
+                // What the game sent before goes first.
+                let wait = outbox.isEmpty ? max(next.wait, budget.wait(bytes: next.bytes, now: clock())) : 0.05
+                if wait > 0 { return sendMap(after: wait) }
+                guard let frame = map?.take(now: clock(), limit: frameLimit) else { return }
+                transmit(frame)
+            }
+        }
+
         private func report(_ refusal: Wire.Refused, _ what: String) {
             switch refusal {
             case .notFinite:
@@ -1004,6 +1030,13 @@ extension Ludport {
                 aheads = [:]
                 roomClock.welcome(shared, now: nowMs)
                 runClock()
+                if let settings = msg["map"]?.objectValue {
+                    let map = map ?? RoomMap(isHost: { [weak self] in self?.isHost ?? false }, changed: { [weak self] in self?.sendMap() })
+                    self.map = map
+                    map.connected(settings, fresh: moved)
+                } else {
+                    map = nil
+                }
                 for p in byId.values { track(p.id, p.state, patch: p.state) }
                 if !atRest { rest(after: 500) }
                 // The backoff starts again from its first step only once this connection has stayed up a while,
@@ -1073,6 +1106,8 @@ extension Ludport {
                     if roomClock.wanted, clockTask == nil { runClock() }
                 }
                 emit(.state)
+            case "map":
+                if let change = incoming.map { map?.receive(change) }
             case "msg":
                 emit(.message(Message(from: msg["from"]?.stringValue ?? "", type: msg["type"]?.stringValue ?? "", data: msg["data"] ?? .null)))
             case "error":

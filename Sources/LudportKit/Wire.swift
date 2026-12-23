@@ -13,11 +13,15 @@ enum Wire {
         static let states: UInt8 = 0x05
         static let message: UInt8 = 0x06
         static let welcome: UInt8 = 0x07
+        static let area: UInt8 = 0x08
+        static let changed: UInt8 = 0x09
         static let request: UInt8 = 0x10
         static let setMe: UInt8 = 0x11
         static let setShared: UInt8 = 0x12
         static let send: UInt8 = 0x13
         static let sendTo: UInt8 = 0x14
+        static let watch: UInt8 = 0x15
+        static let cells: UInt8 = 0x16
     }
 
     /// Why a value can't be sent.
@@ -54,6 +58,14 @@ enum Wire {
         }
     }
 
+    /// The part of the room's map around you: area x, area z and how many areas to see each way.
+    static func watch(x: Int, z: Int, distance: Int) -> Data { Data([Op.watch] + pair(x) + pair(z) + [UInt8(clamping: distance)]) }
+
+    /// Changes to one area of the map, three bytes for each cell: its number in the area (two) and its value.
+    static func cells(x: Int, z: Int, _ changes: [UInt8]) -> Data { Data([Op.cells] + pair(x) + pair(z) + changes) }
+
+    private static func pair(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n)] }
+
     private static func frame(_ op: UInt8, _ write: (inout Writer) throws -> Void) throws -> Data {
         var w = Writer()
         w.bytes.append(op)
@@ -69,6 +81,15 @@ enum Wire {
         var fields: JSONObject
         /// Players in the server's order: `{name, state}` in a welcome, what changed in "state".
         var players: [(id: String, value: JSONObject)] = []
+        /// What a message about the room's map says; its type is "map" then.
+        var map: MapMessage?
+    }
+
+    /// x and z count areas, not cells.
+    enum MapMessage: Equatable {
+        /// A part of an area, packed by zlib when all parts are together.
+        case area(x: Int, z: Int, part: Int, parts: Int, data: Data)
+        case cells(from: String, x: Int, z: Int, bytes: [UInt8])
     }
 
     /// Reads a server's frame. `ids` (id by player number) is kept up to date from the server's list; nil for that list.
@@ -104,6 +125,12 @@ enum Wire {
             default:
                 while r.left > 0 { m.players.append((try r.player(ids), try r.object())) }
             }
+        case Op.area:
+            m = Incoming(fields: ["t": "map"])
+            m.map = .area(x: try r.i16(), z: try r.i16(), part: Int(try r.byte()), parts: Int(try r.byte()), data: Data(try r.rest()))
+        case Op.changed:
+            m = Incoming(fields: ["t": "map"])
+            m.map = .cells(from: try r.player(ids), x: try r.i16(), z: try r.i16(), bytes: Array(try r.rest()))
         default:
             throw Damaged()
         }
@@ -242,6 +269,10 @@ enum Wire {
         }
 
         private mutating func u16() throws -> Int { Int(try byte()) << 8 | Int(try byte()) }
+
+        mutating func i16() throws -> Int { Int(Int16(truncatingIfNeeded: try u16())) }
+
+        mutating func rest() throws -> ArraySlice<UInt8> { try take(left) }
 
         private mutating func take(_ n: Int) throws -> ArraySlice<UInt8> {
             guard n <= left else { throw Damaged() }

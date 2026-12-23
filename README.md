@@ -5,7 +5,7 @@ shared state and events, the same as the [JavaScript SDK](https://docs.ludport.c
 beyond the system frameworks (`URLSession`, `URLSessionWebSocketTask`, Security). Documentation:
 [docs.ludport.com](https://docs.ludport.com/sdk/native/).
 
-**Status: experimental, 0.7.0.** Version 0.5.1 ran on a real iPhone (rooms, and Wi-Fi off and on again), 0.3.0 also with
+**Status: experimental, 0.8.0.** Version 0.5.1 ran on a real iPhone (rooms, and Wi-Fi off and on again), 0.3.0 also with
 saved data and codes, and the first versions on the iOS simulator and in a sandboxed Mac app. Leaderboards (0.4.0),
 waiting in line (0.5.0) and what is new in 0.6.0 passed their tests on macOS against a local Ludport server, but no app has used them on a real
 iPhone or Mac yet. visionOS builds, but has not been run on a visionOS device or simulator. See
@@ -17,6 +17,11 @@ iPhone or Mac yet. visionOS builds, but has not been run on a visionOS device or
 | Swift | tools 6.0, Swift 6 language mode |
 | Dependencies | none |
 | Privacy manifest | included (`PrivacyInfo.xcprivacy`) |
+
+## New in 0.8.0
+
+`room.map`: [big worlds that players build](#big-worlds-that-players-build-new-in-080), blocks, tiles or terrain, up to 4 MB, together
+with players on every other platform. Nothing changes for a game that doesn't use it.
 
 ## New in 0.7.0
 
@@ -49,7 +54,7 @@ More on [Dropouts, host and ping](https://docs.ludport.com/sdk/connection/).
 ## New in 0.5.0
 
 - **Compact messages.** Everything a room sends and receives now travels in bytes instead of JSON text, a fraction of the
-  size. Your code stays the same. Ludport is about to stop accepting the old form, so apps built with 0.4.0 or older need
+  size. Your code stays the same. Ludport no longer accepts the old form, so apps built with 0.4.0 or older need
   this version.
 - **Raw bytes** as a value: `.bytes(data)` in state and events, read with `bytesValue`. A browser gets a `Uint8Array`.
 - **`format`**, the version of your game's own messages: `Ludport.Client(publicKey: …, format: 2)`. Players with different numbers
@@ -62,18 +67,18 @@ Swift Package Manager, from the public mirror
 [github.com/Baboon-Labs/ludport-swift](https://github.com/Baboon-Labs/ludport-swift):
 
 - **Xcode:** *File → Add Package Dependencies…*, paste `https://github.com/Baboon-Labs/ludport-swift.git`, pick
-  *Up to Next Major Version* from 0.7.0, and add the **LudportKit** library to your app target.
+  *Up to Next Major Version* from 0.8.0, and add the **LudportKit** library to your app target.
 - **Package.swift:**
 
   ```swift
   dependencies: [
-      .package(url: "https://github.com/Baboon-Labs/ludport-swift.git", from: "0.7.0"),
+      .package(url: "https://github.com/Baboon-Labs/ludport-swift.git", from: "0.8.0"),
   ],
   // in your target:
   .product(name: "LudportKit", package: "ludport-swift"),
   ```
 
-Versions are plain semver tags (`0.7.0`, no `v`); a published version is never changed.
+Versions are plain semver tags (`0.8.0`, no `v`); a published version is never changed.
 
 **macOS:** a sandboxed app (every Mac App Store app) needs *Signing & Capabilities → App Sandbox → Outgoing Connections
 (Client)*, which is the entitlement `com.apple.security.network.client`. Without it every request fails with
@@ -167,8 +172,8 @@ and stays connected. If a message cannot be delivered, the room treats the conne
 ## Saved data
 
 Progress that survives rooms, servers and devices, kept by Ludport (docs.ludport.com saved data; the same as the
-JavaScript SDK's `data` and `identity`). Switch it on in the game's settings first (`SAVED_DATA_OFF` means Ludport
-hasn't opened it to this game yet). Calls go over HTTPS straight to Ludport, never through a room: load at the
+JavaScript SDK's `data` and `identity`). Switch it on in the game's settings first (until then calls answer
+`SAVED_DATA_OFF`). Calls go over HTTPS straight to Ludport, never through a room: load at the
 title screen and save at milestones, never per frame. Joins, player registration, saved data and identity calls all
 refuse plain `http://` except to localhost.
 
@@ -223,6 +228,26 @@ A room's shared state normally resets when everyone leaves. A game with `worlds:
   `false`) and `error.playerMessage` tells the player the game has reached its limit of saved rooms.
 - Keep player progress in `client.data.player`, never in the world; deleting or resetting a world never touches
   player saves.
+
+### Big worlds that players build (new in 0.8.0)
+
+For blocks, tiles or terrain, switch the game's setting `map` on (`"anyone"`, or `"host"` when only the host may build). Then
+`room.map` holds one number from 0 to 255 per cell, 64 cells high, as wide as players build, up to 4 MB packed. A player has
+only the areas around them, 16 x 16 cells each:
+
+```swift
+guard let map = room.map else { return }         // nil while the setting is off
+map.onArea { area in buildMesh(area) }           // the cell at area.x + a, y, area.z + b is area.cells[y * 256 + b * 16 + a]
+map.onAreaGone { x, z in removeMesh(x, z) }
+map.onCell { cell in changeMesh(cell) }          // x, y, z, value, from: someone else changed a cell
+
+map.watch(x: playerX, z: playerZ, distance: 2)   // whole cells, as the player moves; distance: areas to see each way
+map.set(x: x, y: y, z: z, to: stone)             // for everyone; you see it at once, so draw it yourself
+```
+
+`map.get(x:y:z:)`, `map.has(x:z:)` and `map.areas` read. 0 means "nobody changed this": make the ground from a fixed seed on
+every device and store only what players change, with a number of your own for "dug away". A change that the server refuses
+(`MAP_FULL`, `MAP_NOT_ALLOWED`) is taken back with `onCell`. In a kept world the map is there again next time.
 
 ### Moving a player to another device
 
