@@ -1,0 +1,45 @@
+# A device check app on LudportKit (see Sources/LudportCheckApp.swift for its launch arguments).
+# brew install xcodegen; xcodegen generate. The generated .xcodeproj is not committed.
+# Signing: pass DEVELOPMENT_TEAM on the xcodebuild command line for device / Mac builds; no team id is stored here.
+name: LudportCheck
+options:
+  bundleIdPrefix: com.ludport
+  deploymentTarget:
+    iOS: "15.0"
+    macOS: "12.0"
+packages:
+  LudportKit:
+    path: ../..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    PRODUCT_NAME: LudportCheck
+    PRODUCT_BUNDLE_IDENTIFIER: com.ludport.nativecheck
+    INFOPLIST_KEY_CFBundleDisplayName: LudportCheck
+targets:
+  LudportCheck-iOS:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: LudportKit
+    settings:
+      base:
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+  LudportCheck-macOS:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: LudportKit
+    settings:
+      base:
+        ENABLE_HARDENED_RUNTIME: YES
+        # App Sandbox ON. Config/macOS-sandbox-no-network.entitlements reproduces the missing-capability error.
+        CODE_SIGN_ENTITLEMENTS: Config/macOS-sandbox-network-client.entitlements
